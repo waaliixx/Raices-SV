@@ -120,6 +120,3 @@ Estos resultados permitirán rechazar o no rechazar la hipótesis nula (H₀) me
 Estas limitaciones se resolverán en las ejecuciones experimentales posteriores antes de la redacción final del documento académico.
 
 ---
-
-**Referencia de trazabilidad:**  
-Contenido alineado con el desglose metodológico del proyecto (Fase 5) y con la instrumentación real del repositorio Raíces SV (backend Rust, scripts k6, endpoint de métricas y documentación de fases).
