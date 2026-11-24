@@ -583,7 +583,7 @@ function renderAdmin() {
           <input
             type="password"
             id="admin-key"
-            placeholder="ADMIN_KEY de tu archivo .env"
+            placeholder="Ingresa tu clave de administración"
             value="${esc(adminKey)}"
           >
         </label>
