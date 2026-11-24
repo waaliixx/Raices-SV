@@ -4,10 +4,7 @@
 >
 > **2.1. Estrategia de búsqueda bibliográfica**
 >
-> **2.1.1. Alcance y estado de la búsqueda**
->
-> El procedimiento descrito en esta sección es un **protocolo de búsqueda propuesto** para localizar y ampliar los antecedentes del proyecto. **No se afirma que se haya ejecutado una revisión sistemática ni una búsqueda avanzada completa en las bases de datos indicadas.** Las fuentes incluidas en este documento provienen de una selección dirigida de literatura arbitrada y de documentación técnica oficial de las tecnologías empleadas; su pertinencia se justifica en la matriz de la sección 2.2. Las cifras de resultados de cada consulta no se incluyen porque no existe una bitácora de ejecución.
->
+
 > **2.1.2. Ejes conceptuales**
 >
 > La búsqueda se organiza en cinco ejes derivados de la pregunta técnica de la Fase 1 y de la arquitectura vigente:
