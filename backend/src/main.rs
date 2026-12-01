@@ -1,62 +1,26 @@
+mod config;
+mod state;
+mod database;
+mod errors;
+
+use state::AppState;
+use database::couchdb::couch;
+use database::seed::initialize;
+use errors::{ApiResult, err};
 use axum::{extract::{Path, State}, http::{HeaderMap, StatusCode}, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{env, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
+use std::{
+    sync::atomic::Ordering,
+    time::Instant,
+};
 use tower_http::{cors::{Any, CorsLayer}, trace::TraceLayer};
-
-#[derive(Clone)]
-struct AppState {
-    http: reqwest::Client,
-    url: String,
-    user: String,
-    pass: String,
-    admin_key: String,
-    requests: Arc<AtomicU64>,
-    errors: Arc<AtomicU64>,
-    latency_ms: Arc<AtomicU64>,
-}
-
-type ApiResult<T> = Result<Json<T>, (StatusCode, Json<Value>)>;
-fn err(code: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
-    (code, Json(json!({"error":message})))
-}
 
 fn require_admin(headers: &HeaderMap, s: &AppState) -> Result<(), (StatusCode, Json<Value>)> {
     let given = headers.get("x-admin-key").and_then(|v| v.to_str().ok()).unwrap_or("");
     if !s.admin_key.is_empty() && given == s.admin_key { Ok(()) } else { Err(err(StatusCode::UNAUTHORIZED, "Clave de administración inválida")) }
 }
 
-async fn couch(s: &AppState, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<(StatusCode, Value), (StatusCode, Json<Value>)> {
-    let mut request = s.http.request(method, format!("{}{}", s.url, path)).basic_auth(&s.user, Some(&s.pass));
-    if let Some(v) = body { request = request.json(&v); }
-    let res = request.send().await.map_err(|_| err(StatusCode::SERVICE_UNAVAILABLE, "CouchDB no disponible"))?;
-    let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let value = res.json::<Value>().await.unwrap_or(json!({}));
-    Ok((status, value))
-}
-
-async fn initialize(s: &AppState) {
-    for db in ["experiencias", "cupos"] {
-        for attempt in 0..30 {
-            if let Ok((code, _)) = couch(s, reqwest::Method::PUT, &format!("/{db}"), None).await {
-                if code.is_success() || code == StatusCode::PRECONDITION_FAILED { break; }
-            }
-            if attempt == 29 { tracing::error!("No se pudo preparar base {db}"); }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    }
-    for (id, title, place, kind, cost, capacity, description, accent) in [
-        ("ruta-flores", "Senderos de la Ruta de las Flores", "Apaneca, Ahuachapán", "Senderismo", 18, 12, "Un recorrido entre cafetales, miradores y naturaleza.", "forest"),
-        ("cabana-niebla", "Cabaña entre las nubes", "Concepción de Ataco, Ahuachapán", "Alojamiento", 85, 4, "Descansá rodeado de montañas y aire fresco.", "mist"),
-        ("cascadas", "Aventura en cascadas", "Juayúa, Sonsonate", "Aventura", 28, 10, "Caminata guiada hacia pozas y cascadas.", "water"),
-        ("boqueron", "Miradores del Boquerón", "San Salvador", "Naturaleza", 15, 15, "Conocé paisajes volcánicos con un guía local.", "sunset"),
-        ("campamento", "Noche bajo las estrellas", "Santa Ana", "Camping", 45, 8, "Una experiencia para conectar con el bosque.", "night"),
-        ("manglares", "Ruta de manglares", "La Libertad", "Ecoturismo", 25, 6, "Conocé ecosistemas costeros y su biodiversidad.", "coast"),
-    ] {
-        let doc = json!({"_id":id,"type":"experiencia","title":title,"place":place,"kind":kind,"price":cost,"capacity":capacity,"description":description,"accent":accent});
-        let _ = couch(s, reqwest::Method::PUT, &format!("/experiencias/{id}"), Some(doc)).await;
-    }
-}
 async fn health(State(s): State<AppState>) -> ApiResult<Value> {
     let (status, _) = couch(&s, reqwest::Method::GET, "/_up", None).await?;
     if status.is_success() { Ok(Json(json!({"ok":true,"database":"connected"}))) }
@@ -135,11 +99,11 @@ async fn metrics(State(s):State<AppState>,headers:HeaderMap)->ApiResult<Value> {
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt().with_env_filter("info,tower_http=info").init();
-    let state=AppState{http:reqwest::Client::builder().timeout(Duration::from_secs(8)).build().unwrap(),url:env::var("COUCHDB_URL").unwrap_or("http://localhost:5984".into()),user:env::var("COUCHDB_USER").unwrap_or("admin".into()),pass:env::var("COUCHDB_PASSWORD").unwrap_or_default(),admin_key:env::var("ADMIN_KEY").unwrap_or_default(),requests:Arc::new(AtomicU64::new(0)),errors:Arc::new(AtomicU64::new(0)),latency_ms:Arc::new(AtomicU64::new(0))};
+    let state = config::create_state();
     initialize(&state).await;
     let stats=state.clone();
     let app=Router::new().route("/api/health",get(health)).route("/api/experiences",get(experiences).post(create_experience)).route("/api/availability/:id/:date",get(availability)).route("/api/reservations",post(reserve).get(reservations)).route("/api/metrics",get(metrics)).with_state(state).layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next|{let stats=stats.clone();async move{let start=Instant::now();let res=next.run(req).await;stats.requests.fetch_add(1,Ordering::Relaxed);stats.latency_ms.fetch_add(start.elapsed().as_millis() as u64,Ordering::Relaxed);if res.status().is_server_error(){stats.errors.fetch_add(1,Ordering::Relaxed);}res}})).layer(TraceLayer::new_for_http()).layer(CorsLayer::new().allow_origin(Any).allow_headers(Any).allow_methods(Any));
-    let port=env::var("PORT").unwrap_or("8080".into());
+    let port=config::get_port();
     let socket=tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();
     tracing::info!("API escuchando en {port}");
     axum::serve(socket,app).await.unwrap();
